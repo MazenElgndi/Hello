@@ -40,6 +40,8 @@ Environment variables required:
 """
 
 import os
+import re
+import requests
 from datetime import datetime, timedelta, timezone
 
 from notion_client import Client
@@ -187,6 +189,84 @@ def process_page(notion, page):
 
     # Status is "New" or anything else unrecognized -> leave untouched.
     return "skipped_unknown_status"
+
+
+# ---- Todoist synchronization -----------------------------------------------
+# Notion page ID is the stable identity; no new Notion properties are needed.
+TODOIST_API = "https://api.todoist.com/api/v1"
+TODOIST_PROJECT_ID = os.environ.get("TODOIST_PROJECT_ID")
+
+
+def todoist_request(method, path, **kwargs):
+    token = os.environ["TODOIST_API_TOKEN"]
+    response = requests.request(
+        method, f"{TODOIST_API}{path}",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+        timeout=30, **kwargs
+    )
+    response.raise_for_status()
+    return response.json() if response.content else None
+
+
+def page_title(props):
+    return "".join(p.get("plain_text", "") for p in props.get("Word", {}).get("title", [])).strip()
+
+
+def sync_todoist(notion, database_id):
+    if not os.environ.get("TODOIST_API_TOKEN") or not TODOIST_PROJECT_ID:
+        print("Todoist sync skipped: configure TODOIST_API_TOKEN and TODOIST_PROJECT_ID.")
+        return
+    pages = get_all_pages(notion, database_id)
+    active = todoist_request("GET", "/tasks", params={"project_id": TODOIST_PROJECT_ID})
+    active = active.get("results", active) if isinstance(active, dict) else active
+    by_page = {}
+    for task in active:
+        match = re.search(r"SRS_PAGE_ID=([0-9a-f-]{32,36})", task.get("description", ""), re.I)
+        if match:
+            by_page[match.group(1).replace("-", "")] = task
+
+    created = updated = closed = 0
+    for page in pages:
+        props = page["properties"]
+        page_id = page["id"].replace("-", "")
+        status = get_status(props)
+        existing = by_page.get(page_id)
+        if status == "Mastered":
+            if existing:
+                todoist_request("POST", f"/tasks/{existing['id']}/close")
+                closed += 1
+            continue
+        if status != "Scheduled":
+            continue
+        date_prop = props.get("Next Review", {}).get("date")
+        due = date_prop.get("start") if date_prop else None
+        word = page_title(props)
+        if not due or not word:
+            continue
+        lang_prop = props.get("Language", {}).get("select")
+        language = lang_prop.get("name", "") if lang_prop else ""
+        count = int(get_number(props, "Review Count", 0))
+        notion_url = f"https://www.notion.so/{page_id}"
+        description = (
+            f"Language: {language}\nReview count: {count}\n"
+            f"Open word in Notion: {notion_url}\n"
+            f"SRS_PAGE_ID={page_id}\nSRS_NEXT_REVIEW={due}"
+        )
+        payload = {
+            "content": f"Review vocabulary: {word}",
+            "description": description,
+            "project_id": TODOIST_PROJECT_ID,
+            "due_datetime": due,
+        }
+        if existing:
+            old_due = existing.get("due", {}).get("datetime") or existing.get("due", {}).get("date")
+            if old_due != due or existing.get("description") != description or existing.get("content") != payload["content"]:
+                todoist_request("POST", f"/tasks/{existing['id']}", json=payload)
+                updated += 1
+        else:
+            todoist_request("POST", "/tasks", json=payload)
+            created += 1
+    print(f"Todoist sync done: created={created}, updated={updated}, mastered_closed={closed}")
 
 
 def main():
