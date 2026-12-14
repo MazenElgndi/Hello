@@ -19,7 +19,12 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install notion-client
+        # Pinned: notion-client 3.x rewrote the SDK around Notion's newer
+        # "data source" model and dropped `databases.query`; 2.2.1 is the
+        # last version with the classic `notion.databases.query(...)` call
+        # this script uses, and it still works fine against a database
+        # that has a single data source (ours does).
+        run: pip install "notion-client==2.2.1"
 
       - name: Run scheduler
         env:
