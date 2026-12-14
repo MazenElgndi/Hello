@@ -284,6 +284,7 @@ def main():
             print(f"error processing page {page.get('id')}: {exc}")
 
     print(f"done: {counts}")
+    sync_todoist(notion, database_id)
 
 
 if __name__ == "__main__":
