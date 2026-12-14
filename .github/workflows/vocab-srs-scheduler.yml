@@ -24,10 +24,12 @@ jobs:
         # last version with the classic `notion.databases.query(...)` call
         # this script uses, and it still works fine against a database
         # that has a single data source (ours does).
-        run: pip install "notion-client==2.2.1"
+        run: pip install "notion-client==2.2.1" requests
 
       - name: Run scheduler
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
+          TODOIST_API_TOKEN: ${{ secrets.TODOIST_API_TOKEN }}
+          TODOIST_PROJECT_ID: "6RHf3x9W3pccCv65"
         run: python srs_scheduler.py
